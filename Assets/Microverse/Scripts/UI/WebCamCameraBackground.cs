@@ -50,13 +50,13 @@ namespace Microverse.UI
         {
             rawImage = GetComponent<RawImage>();
             
-            // Add AspectRatioFitter dynamically if not present
+            // Remove AspectRatioFitter to avoid conflicts with manual scaling
             fitter = GetComponent<AspectRatioFitter>();
-            if (fitter == null)
+            if (fitter != null)
             {
-                fitter = gameObject.AddComponent<AspectRatioFitter>();
+                Destroy(fitter);
+                fitter = null;
             }
-            fitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
         }
 
         private void OnEnable()
@@ -148,8 +148,16 @@ namespace Microverse.UI
 
         private void AddAttemptsForDevices(List<WebCamDevice> deviceList)
         {
+            int screenW = Screen.width;
+            int screenH = Screen.height;
+            // WebCamTexture requests are sensor-native (usually landscape), so use Max as width and Min as height.
+            int targetW = Mathf.Max(screenW, screenH);
+            int targetH = Mathf.Min(screenW, screenH);
+
             foreach (var dev in deviceList)
             {
+                // First try to match the screen's aspect ratio / resolution
+                attempts.Add(new CameraAttempt(dev.name, targetW, targetH, 30));
                 // Prefer camera quality that fills a portrait AR view cleanly, then fall back to safer profiles.
                 attempts.Add(new CameraAttempt(dev.name, 1920, 1080, 30));
                 attempts.Add(new CameraAttempt(dev.name, 1280, 720, 30));
@@ -298,16 +306,43 @@ namespace Microverse.UI
 
             // Handle camera rotation on mobile device
             int rotationAngle = webcamTexture.videoRotationAngle;
-
-            // Fill the AR background while using the rotated camera aspect, avoiding false zoom from a wrong ratio.
-            bool isSideways = Mathf.Abs(rotationAngle) == 90 || Mathf.Abs(rotationAngle) == 270;
-            float ratio = isSideways
-                ? (float)webcamTexture.height / (float)webcamTexture.width
-                : (float)webcamTexture.width / (float)webcamTexture.height;
-            fitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
-            fitter.aspectRatio = ratio;
-
             rawImage.rectTransform.localEulerAngles = new Vector3(0f, 0f, -rotationAngle);
+
+            // Manual aspect ratio fitting to cover the parent container (EnvelopeParent behavior),
+            // correctly handling rotated RectTransforms which Unity's AspectRatioFitter does not do.
+            RectTransform parentRect = rawImage.rectTransform.parent as RectTransform;
+            if (parentRect != null)
+            {
+                float w_p = parentRect.rect.width;
+                float h_p = parentRect.rect.height;
+                float w_c = webcamTexture.width;
+                float h_c = webcamTexture.height;
+
+                if (w_p > 0 && h_p > 0 && w_c > 0 && h_c > 0)
+                {
+                    rawImage.rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
+                    rawImage.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+                    rawImage.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+
+                    bool isSideways = Mathf.Abs(rotationAngle) == 90 || Mathf.Abs(rotationAngle) == 270;
+                    float parentRatio = w_p / h_p;
+                    float visualRatio = isSideways ? h_c / w_c : w_c / h_c;
+
+                    float scale = 1f;
+                    if (visualRatio > parentRatio)
+                    {
+                        // Visual is wider than parent, match height
+                        scale = h_p / (isSideways ? w_c : h_c);
+                    }
+                    else
+                    {
+                        // Visual is taller than parent, match width
+                        scale = w_p / (isSideways ? h_c : w_c);
+                    }
+
+                    rawImage.rectTransform.sizeDelta = new Vector2(w_c * scale, h_c * scale);
+                }
+            }
 
             // Handle vertical mirror (common with front cameras, but good to check)
             float scaleY = webcamTexture.videoVerticallyMirrored ? -1f : 1f;
