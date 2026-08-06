@@ -629,7 +629,6 @@ namespace Microverse.UI
             subRect.sizeDelta = new Vector2(440f, 0f);
 
             CanvasGroup subCg = subPanel.AddComponent<CanvasGroup>();
-            subCg.alpha = 0f;
             subCg.blocksRaycasts = true;
 
             string esLabel = language == MicroverseLanguage.Spanish ? "ESPAÑOL" : "ESPAÑOL";
