@@ -870,6 +870,11 @@ namespace Microverse.UI
             {
                 UnityEngine.Object.Destroy(existingLang.gameObject);
             }
+            Transform existingSidePanel = overlayTransform.Find("SidePanel");
+            if (existingSidePanel != null)
+            {
+                UnityEngine.Object.Destroy(existingSidePanel.gameObject);
+            }
             Transform existingCred = overlayTransform.Find("CreditsSubPanel");
             if (existingCred != null)
             {
@@ -881,14 +886,15 @@ namespace Microverse.UI
 
             GameObject subPanel = UiFactory.Panel("CreditsSubPanel", overlayTransform, Color.white, 30);
             RectTransform subRect = subPanel.GetComponent<RectTransform>();
-            // Centered panel covering most of the screen
-            subRect.anchorMin = new Vector2(0.12f, 0.08f);
-            subRect.anchorMax = new Vector2(0.88f, 0.92f);
+            // Centered panel. Its final height is adjusted after content layout is calculated.
+            subRect.anchorMin = new Vector2(0.5f, 0.5f);
+            subRect.anchorMax = new Vector2(0.5f, 0.5f);
             subRect.pivot = new Vector2(0.5f, 0.5f);
-            subRect.offsetMin = Vector2.zero;
-            subRect.offsetMax = Vector2.zero;
+            subRect.anchoredPosition = Vector2.zero;
+            subRect.sizeDelta = new Vector2(820f, 900f);
 
             CanvasGroup subCg = subPanel.AddComponent<CanvasGroup>();
+            subCg.alpha = 0f;
             subCg.blocksRaycasts = true;
 
             string aboutTitle = language == MicroverseLanguage.Spanish ? "ACERCA DE" :
@@ -1007,7 +1013,9 @@ namespace Microverse.UI
                 "Collaborators\n" +
                 "Prof. Dr. Cassia Fernanda Yano");
 
+            creditsStr = BuildCreditsText(language);
             TextMeshProUGUI bodyText = UiFactory.Text("CreditsBody", contentGo.transform, creditsStr, 22, FontStyles.Normal, new Color(0.3f, 0.35f, 0.4f), TextAlignmentOptions.Center);
+            bodyText.richText = true;
             
             // Create horizontal container for logos
             GameObject logosGo = new GameObject("LogosContainer", typeof(RectTransform));
@@ -1016,14 +1024,14 @@ namespace Microverse.UI
             HorizontalLayoutGroup horizontalLayout = logosGo.AddComponent<HorizontalLayoutGroup>();
             horizontalLayout.childAlignment = TextAnchor.MiddleCenter;
             horizontalLayout.childControlHeight = false;
-            horizontalLayout.childControlWidth = false;
+            horizontalLayout.childControlWidth = true;
             horizontalLayout.childForceExpandHeight = false;
-            horizontalLayout.childForceExpandWidth = false;
-            horizontalLayout.spacing = 60f;
+            horizontalLayout.childForceExpandWidth = true;
+            horizontalLayout.spacing = 24f;
 
             LayoutElement logosLayout = logosGo.AddComponent<LayoutElement>();
-            logosLayout.preferredHeight = 125f;
-            logosLayout.preferredWidth = 500f;
+            logosLayout.preferredHeight = 135f;
+            logosLayout.flexibleWidth = 1f;
 
             // Load ULS Logo
             Texture2D ulsTex = Resources.Load<Texture2D>("AppLogo/logo-uls");
@@ -1032,6 +1040,10 @@ namespace Microverse.UI
                 Sprite ulsSprite = Sprite.Create(ulsTex, new Rect(0, 0, ulsTex.width, ulsTex.height), new Vector2(0.5f, 0.5f));
                 Image ulsImg = UiFactory.Image("UlsLogo", logosGo.transform, ulsSprite, themeBlue);
                 ulsImg.rectTransform.sizeDelta = new Vector2(120f, 120f);
+                LayoutElement ulsLayout = ulsImg.gameObject.AddComponent<LayoutElement>();
+                ulsLayout.preferredWidth = 120f;
+                ulsLayout.preferredHeight = 120f;
+                ulsLayout.flexibleWidth = 1f;
             }
 
             // Load LIITEC Logo
@@ -1041,10 +1053,148 @@ namespace Microverse.UI
                 Sprite liitecSprite = Sprite.Create(liitecTex, new Rect(0, 0, liitecTex.width, liitecTex.height), new Vector2(0.5f, 0.5f));
                 Image liitecImg = UiFactory.Image("LiitecLogo", logosGo.transform, liitecSprite, Color.white);
                 liitecImg.rectTransform.sizeDelta = new Vector2(213f, 120f); // Keep aspect ratio (213:120 is roughly 16:9)
+                LayoutElement liitecLayout = liitecImg.gameObject.AddComponent<LayoutElement>();
+                liitecLayout.preferredWidth = 190f;
+                liitecLayout.preferredHeight = 120f;
+                liitecLayout.flexibleWidth = 1f;
+            }
+
+            // Load IFPR Parana Logo
+            Texture2D ifprTex = Resources.Load<Texture2D>("AppLogo/logo-ifpr-parana");
+            if (ifprTex != null)
+            {
+                Sprite ifprSprite = Sprite.Create(ifprTex, new Rect(0, 0, ifprTex.width, ifprTex.height), new Vector2(0.5f, 0.5f));
+                Image ifprImg = UiFactory.Image("IfprParanaLogo", logosGo.transform, ifprSprite, Color.white);
+                ifprImg.preserveAspect = false;
+                ifprImg.rectTransform.sizeDelta = new Vector2(140f, 125f);
+                LayoutElement ifprLayout = ifprImg.gameObject.AddComponent<LayoutElement>();
+                ifprLayout.preferredWidth = 140f;
+                ifprLayout.preferredHeight = 125f;
+                ifprLayout.flexibleWidth = 1f;
+            }
+
+            // Load Projeto Vida Microscopica Logo
+            Texture2D vidaTex = Resources.Load<Texture2D>("AppLogo/logo-vida-microscopica");
+            if (vidaTex != null)
+            {
+                Sprite vidaSprite = Sprite.Create(vidaTex, new Rect(0, 0, vidaTex.width, vidaTex.height), new Vector2(0.5f, 0.5f));
+                Image vidaImg = UiFactory.Image("VidaMicroscopicaLogo", logosGo.transform, vidaSprite, Color.white);
+                vidaImg.rectTransform.sizeDelta = new Vector2(140f, 140f);
+                LayoutElement vidaLayout = vidaImg.gameObject.AddComponent<LayoutElement>();
+                vidaLayout.preferredWidth = 140f;
+                vidaLayout.preferredHeight = 125f;
+                vidaLayout.flexibleWidth = 1f;
             }
 
             scroll.viewport = viewportRect;
             scroll.content = contentRect;
+            StartCoroutine(ResizeCreditsPanelToContent(subRect, viewportRect, scrollbarRect, contentRect, scroll, subCg));
+        }
+
+        private IEnumerator ResizeCreditsPanelToContent(RectTransform panelRect, RectTransform viewportRect, RectTransform scrollbarRect, RectTransform contentRect, ScrollRect scroll, CanvasGroup panelCanvasGroup)
+        {
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+
+            RectTransform parentRect = panelRect.parent as RectTransform;
+            float availableWidth = parentRect != null ? parentRect.rect.width : 1080f;
+            float availableHeight = parentRect != null ? parentRect.rect.height : 1920f;
+            float maxPanelWidth = Mathf.Min(900f, availableWidth * 0.92f);
+            float minPanelWidth = Mathf.Min(620f, maxPanelWidth);
+            float panelWidth = Mathf.Clamp(availableWidth * 0.76f, minPanelWidth, maxPanelWidth);
+            float maxPanelHeight = Mathf.Max(420f, availableHeight * 0.84f);
+            const float panelVerticalChrome = 180f;
+
+            panelRect.sizeDelta = new Vector2(panelWidth, maxPanelHeight);
+            Canvas.ForceUpdateCanvases();
+            LayoutRebuilder.ForceRebuildLayoutImmediate(contentRect);
+
+            float contentHeight = LayoutUtility.GetPreferredHeight(contentRect);
+            float desiredPanelHeight = Mathf.Clamp(contentHeight + panelVerticalChrome, 420f, maxPanelHeight);
+            panelRect.sizeDelta = new Vector2(panelWidth, desiredPanelHeight);
+
+            Canvas.ForceUpdateCanvases();
+            LayoutRebuilder.ForceRebuildLayoutImmediate(contentRect);
+
+            float viewportHeight = Mathf.Max(0f, desiredPanelHeight - panelVerticalChrome);
+            bool needsScroll = contentHeight > viewportHeight + 8f;
+            scroll.vertical = needsScroll;
+            scroll.verticalNormalizedPosition = 1f;
+            if (scrollbarRect != null)
+            {
+                scrollbarRect.gameObject.SetActive(needsScroll);
+            }
+
+            if (panelCanvasGroup != null)
+            {
+                panelCanvasGroup.alpha = 1f;
+            }
+        }
+
+        private string BuildCreditsText(MicroverseLanguage language)
+        {
+            if (language == MicroverseLanguage.Spanish)
+            {
+                return "Obra propiedad intelectual de la Universidad de La Serena.\n\n" +
+                       "Desarrollado por LIITEC-ULS (Laboratorio de Investigaci\u00f3n e Innovaci\u00f3n Tecnol\u00f3gica para la Educaci\u00f3n en Ciencias), Universidad de La Serena, Chile.\n\n" +
+                       "liitec@userena.cl\n\n" +
+                       "<b><color=#046AAD>CR\u00c9DITOS</color></b>\n\n" +
+                       "<b><color=#046AAD>VALIDACI\u00d3N DE CONTENIDO</color></b>\n" +
+                       "Dra. Cassia Fernanda Yano (3)\n" +
+                       "Francisco L\u00f3pez Cort\u00e9s (1, 2)\n\n" +
+                       "<b><color=#046AAD>EQUIPO DE DESARROLLO</color></b>\n" +
+                       "Brandon Mu\u00f1oz Bugue\u00f1o (2)\n" +
+                       "Cristhian Montenegro G\u00e1lvez (2)\n" +
+                       "Tom\u00e1s Carvajal Rojas (1, 2)\n\n" +
+                       "<b><color=#046AAD>MODELADO Y VALIDACI\u00d3N 3D</color></b>\n" +
+                       "Isabella Chueiri de Almeida (3) - Modeladora 3D\n" +
+                       "Valentina Basulto Alcayaga (2) - Validaci\u00f3n de modelos 3D\n\n" +
+                       "<b><color=#046AAD>AFILIACIONES</color></b>\n" +
+                       "1. Laboratorio de Investigaci\u00f3n e Innovaci\u00f3n Tecnol\u00f3gica para la Educaci\u00f3n en Ciencias\n" +
+                       "2. Universidad de La Serena\n" +
+                       "3. Instituto Federal de Paran\u00e1, Brasil";
+            }
+
+            if (language == MicroverseLanguage.Portuguese)
+            {
+                return "Obra de propriedade intelectual da Universidade de La Serena.\n\n" +
+                       "Desenvolvido por LIITEC-ULS (Laborat\u00f3rio de Investiga\u00e7\u00e3o e Inova\u00e7\u00e3o Tecnol\u00f3gica para a Educa\u00e7\u00e3o em Ci\u00eancias), Universidade de La Serena, Chile.\n\n" +
+                       "liitec@userena.cl\n\n" +
+                       "<b><color=#046AAD>CR\u00c9DITOS</color></b>\n\n" +
+                       "<b><color=#046AAD>VALIDA\u00c7\u00c3O DE CONTE\u00daDO</color></b>\n" +
+                       "Dra. Cassia Fernanda Yano (3)\n" +
+                       "Francisco L\u00f3pez Cort\u00e9s (1, 2)\n\n" +
+                       "<b><color=#046AAD>EQUIPE DE DESENVOLVIMENTO</color></b>\n" +
+                       "Brandon Mu\u00f1oz Bugue\u00f1o (2)\n" +
+                       "Cristhian Montenegro G\u00e1lvez (2)\n" +
+                       "Tom\u00e1s Carvajal Rojas (1, 2)\n\n" +
+                       "<b><color=#046AAD>MODELAGEM E VALIDA\u00c7\u00c3O 3D</color></b>\n" +
+                       "Isabella Chueiri de Almeida (3) - Modeladora 3D\n" +
+                       "Valentina Basulto Alcayaga (2) - Valida\u00e7\u00e3o de modelos 3D\n\n" +
+                       "<b><color=#046AAD>AFILIA\u00c7\u00d5ES</color></b>\n" +
+                       "1. Laboratorio de Investigaci\u00f3n e Innovaci\u00f3n Tecnol\u00f3gica para la Educaci\u00f3n en Ciencias\n" +
+                       "2. Universidade de La Serena\n" +
+                       "3. Instituto Federal do Paran\u00e1, Brasil";
+            }
+
+            return "Work intellectual property of the University of La Serena.\n\n" +
+                   "Developed by LIITEC-ULS (Research and Technological Innovation Laboratory for Science Education), University of La Serena, Chile.\n\n" +
+                   "liitec@userena.cl\n\n" +
+                   "<b><color=#046AAD>CREDITS</color></b>\n\n" +
+                   "<b><color=#046AAD>CONTENT VALIDATION</color></b>\n" +
+                   "Dr. Cassia Fernanda Yano (3)\n" +
+                   "Francisco L\u00f3pez Cort\u00e9s (1, 2)\n\n" +
+                   "<b><color=#046AAD>DEVELOPMENT TEAM</color></b>\n" +
+                   "Brandon Mu\u00f1oz Bugue\u00f1o (2)\n" +
+                   "Cristhian Montenegro G\u00e1lvez (2)\n" +
+                   "Tom\u00e1s Carvajal Rojas (1, 2)\n\n" +
+                   "<b><color=#046AAD>3D MODELING AND VALIDATION</color></b>\n" +
+                   "Isabella Chueiri de Almeida (3) - 3D Modeler\n" +
+                   "Valentina Basulto Alcayaga (2) - 3D model validation\n\n" +
+                   "<b><color=#046AAD>AFFILIATIONS</color></b>\n" +
+                   "1. Research and Technological Innovation Laboratory for Science Education\n" +
+                   "2. University of La Serena\n" +
+                   "3. Federal Institute of Paran\u00e1, Brazil";
         }
 
         private void BuildCanvas()
