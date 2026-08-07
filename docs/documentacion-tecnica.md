@@ -268,11 +268,15 @@ Componentes principales:
 
 Carga de modelo:
 
-1. Primero intenta resolver un modelo incluido o descargado.
-2. Si el origen es `.glb` o `.gltf`, intenta usar glTFast por reflexion.
-3. Si no puede cargar un modelo real, usa una representacion procedural.
+1. Primero intenta resolver un modelo incluido en el build (`TryLoadBundledModelInto`).
+2. Si el origen es `.glb` o `.gltf`, lo carga con glTFast (API directa) de forma asincrona;
+   mientras tanto el visor muestra un indicador de carga (`ArLoadingIndicator`: arco giratorio
+   y texto "Cargando modelo", localizado en es/en/pt).
+3. Si la carga falla, el modelo no produce renderers o el origen no es cargable en runtime
+   (por ejemplo `.fbx` remoto), el indicador cambia al mensaje "No se pudo cargar el modelo".
 
-El fallback procedural evita que el visor quede vacio cuando un modelo remoto falla, falta el paquete importador o no hay archivo local valido.
+Ya no existe la celula procedural de relleno: confundia porque parecia un modelo real. Los
+estados de carga y error se comunican siempre con el indicador.
 
 ## 14. Camara
 

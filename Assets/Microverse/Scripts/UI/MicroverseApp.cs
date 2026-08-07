@@ -31,7 +31,13 @@ namespace Microverse.UI
     {
         private const MicroverseLanguage SourceLanguage = MicroverseLanguage.English;
         private const string TranslationModelsPreparedKey = "microverse.translation_models_prepared.v1";
-        private const string ProceduralFallbackName = "LoadingFallbackModel";
+
+        private enum ArModelState
+        {
+            Ready,
+            Loading,
+            Unavailable
+        }
 
         private IModelCatalogService catalogService;
         private ITranslationService translationService;
@@ -56,6 +62,7 @@ namespace Microverse.UI
         private GameObject arOverlayCanvas;
         private GameObject arModelInstance;
         private GameObject arLight;
+        private ArLoadingIndicator arLoadingIndicator;
         private Color originalCameraBgColor;
         private CameraClearFlags originalCameraClearFlags;
         private bool arSafetyWarningShownThisSession;
@@ -1827,7 +1834,7 @@ namespace Microverse.UI
             rawImageGo.AddComponent<WebCamCameraBackground>();
 
             // 4. Create 3D Cell Model
-            arModelInstance = LoadRealOrProcedural3DModel(model);
+            arModelInstance = CreateArModel(model, out ArModelState modelState);
             if (Camera.main != null)
             {
                 arModelInstance.transform.position = Camera.main.transform.position + Camera.main.transform.forward * 4f;
@@ -1980,6 +1987,73 @@ namespace Microverse.UI
             labelRect.pivot = new Vector2(0.5f, 0f);
             labelRect.anchoredPosition = new Vector2(0f, 254f);
             labelRect.sizeDelta = new Vector2(800f, 64f);
+
+            // 7. Loading/unavailable indicator for models that are not ready yet
+            if (modelState != ArModelState.Ready)
+            {
+                CreateArLoadingIndicator();
+                if (modelState == ArModelState.Unavailable)
+                {
+                    arLoadingIndicator.ShowError(GetUiText("ar.load_failed"));
+                }
+            }
+        }
+
+        private void CreateArLoadingIndicator()
+        {
+            GameObject root = new GameObject("ARLoadingIndicator", typeof(RectTransform));
+            root.transform.SetParent(arOverlayCanvas.transform, false);
+            RectTransform rootRect = root.GetComponent<RectTransform>();
+            rootRect.anchorMin = new Vector2(0.5f, 0.5f);
+            rootRect.anchorMax = new Vector2(0.5f, 0.5f);
+            rootRect.pivot = new Vector2(0.5f, 0.5f);
+            rootRect.anchoredPosition = new Vector2(0f, 90f);
+            rootRect.sizeDelta = new Vector2(600f, 220f);
+
+            GameObject spinnerGo = new GameObject("Spinner", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            spinnerGo.transform.SetParent(root.transform, false);
+            RectTransform spinnerRect = spinnerGo.GetComponent<RectTransform>();
+            spinnerRect.anchorMin = new Vector2(0.5f, 1f);
+            spinnerRect.anchorMax = new Vector2(0.5f, 1f);
+            spinnerRect.pivot = new Vector2(0.5f, 1f);
+            spinnerRect.anchoredPosition = new Vector2(0f, -8f);
+            spinnerRect.sizeDelta = new Vector2(96f, 96f);
+
+            Image spinnerImage = spinnerGo.GetComponent<Image>();
+            spinnerImage.sprite = RoundedSpriteFactory.Circle(MicroverseTheme.Cyan, 96);
+            spinnerImage.type = Image.Type.Filled;
+            spinnerImage.fillMethod = Image.FillMethod.Radial360;
+            spinnerImage.fillOrigin = (int)Image.Origin360.Top;
+            spinnerImage.fillClockwise = true;
+            spinnerImage.fillAmount = 0.78f;
+
+            TextMeshProUGUI labelText = UiFactory.Text("LoadingLabel", root.transform, string.Empty, 30, FontStyles.Bold, MicroverseTheme.Text, TextAlignmentOptions.Center);
+            RectTransform labelTextRect = labelText.rectTransform;
+            labelTextRect.anchorMin = new Vector2(0f, 0f);
+            labelTextRect.anchorMax = new Vector2(1f, 0f);
+            labelTextRect.pivot = new Vector2(0.5f, 0f);
+            labelTextRect.anchoredPosition = new Vector2(0f, 44f);
+            labelTextRect.sizeDelta = new Vector2(0f, 56f);
+
+            arLoadingIndicator = root.AddComponent<ArLoadingIndicator>();
+            arLoadingIndicator.Bind(spinnerImage, labelText, GetUiText("ar.loading"));
+        }
+
+        private void HideArLoadingIndicator()
+        {
+            if (arLoadingIndicator != null)
+            {
+                Destroy(arLoadingIndicator.gameObject);
+                arLoadingIndicator = null;
+            }
+        }
+
+        private void ShowArLoadFailed()
+        {
+            if (arLoadingIndicator != null)
+            {
+                arLoadingIndicator.ShowError(GetUiText("ar.load_failed"));
+            }
         }
 
         private void ShowARSafetyWarning(BiologicalModel model)
@@ -2055,6 +2129,9 @@ namespace Microverse.UI
                 arLight = null;
             }
 
+            // El indicador vive bajo arOverlayCanvas y muere con el; solo se resetea la referencia.
+            arLoadingIndicator = null;
+
             if (Camera.main != null)
             {
                 Camera.main.backgroundColor = originalCameraBgColor;
@@ -2067,78 +2144,7 @@ namespace Microverse.UI
             SetHomeButtonVisible(true);
         }
 
-        private GameObject CreateProcedural3DCell(BiologicalModel model)
-        {
-            GameObject cellParent = new GameObject("3DCell_" + model.Id);
-
-            GameObject membrane = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            membrane.name = "Membrane";
-            membrane.transform.SetParent(cellParent.transform, false);
-            
-            if (model.IsElongated)
-            {
-                membrane.transform.localScale = new Vector3(1.7f, 0.9f, 0.9f);
-            }
-            else
-            {
-                membrane.transform.localScale = new Vector3(1.2f, 1.2f, 1.2f);
-            }
-
-            Color membraneColor = new Color(model.PrimaryColor.r, model.PrimaryColor.g, model.PrimaryColor.b, 0.35f);
-            membrane.GetComponent<Renderer>().material = CreateTransparentMaterial(membraneColor);
-
-            GameObject nucleus = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            nucleus.name = "Nucleus";
-            nucleus.transform.SetParent(cellParent.transform, false);
-            nucleus.transform.localPosition = Vector3.zero;
-            nucleus.transform.localScale = new Vector3(0.38f, 0.38f, 0.38f);
-
-            Color nucleusColor = Color.Lerp(model.SecondaryColor, new Color(0.48f, 0.05f, 0.52f), 0.55f);
-            nucleus.GetComponent<Renderer>().material = CreateSolidMaterial(nucleusColor);
-
-            GameObject nucleolus = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            nucleolus.name = "Nucleolus";
-            nucleolus.transform.SetParent(nucleus.transform, false);
-            nucleolus.transform.localPosition = Vector3.zero;
-            nucleolus.transform.localScale = new Vector3(0.45f, 0.45f, 0.45f);
-            
-            Color nucleolusColor = Color.Lerp(nucleusColor, Color.white, 0.3f);
-            nucleolus.GetComponent<Renderer>().material = CreateSolidMaterial(nucleolusColor);
-
-            UnityEngine.Random.InitState(model.VisualSeed);
-            int organelleCount = model.IsElongated ? 9 : 14;
-            for (int i = 0; i < organelleCount; i++)
-            {
-                GameObject organelle = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                organelle.name = "Organelle_" + i;
-                organelle.transform.SetParent(cellParent.transform, false);
-
-                Vector3 localPos = UnityEngine.Random.insideUnitSphere * 0.72f;
-                if (model.IsElongated)
-                {
-                    localPos.x *= 1.5f;
-                    localPos.y *= 0.8f;
-                    localPos.z *= 0.8f;
-                }
-
-                if (localPos.magnitude < 0.28f)
-                {
-                    localPos = localPos.normalized * 0.35f;
-                }
-
-                organelle.transform.localPosition = localPos;
-                
-                float organelleScale = UnityEngine.Random.Range(0.12f, 0.22f);
-                organelle.transform.localScale = new Vector3(organelleScale, organelleScale, organelleScale);
-
-                Color organelleColor = Color.Lerp(model.SecondaryColor, Color.white, UnityEngine.Random.Range(0.05f, 0.45f));
-                organelle.GetComponent<Renderer>().material = CreateSolidMaterial(organelleColor);
-            }
-
-            return cellParent;
-        }
-
-        private GameObject LoadRealOrProcedural3DModel(BiologicalModel model)
+        private GameObject CreateArModel(BiologicalModel model, out ArModelState state)
         {
             GameObject holder = new GameObject("3DCell_" + model.Id);
 
@@ -2147,22 +2153,23 @@ namespace Microverse.UI
 
             if (TryLoadBundledModelInto(holder, model, localPath))
             {
+                state = ArModelState.Ready;
                 return holder;
             }
 
             string gltfSource = FirstRuntimeGltfSource(localPath, model.ModelFileUrl);
             if (!string.IsNullOrWhiteSpace(gltfSource))
             {
-                GameObject fallback = CreateProcedural3DCell(model);
-                fallback.name = ProceduralFallbackName;
-                fallback.transform.SetParent(holder.transform, false);
+                // El holder queda vacio mientras glTFast carga; el visor muestra el indicador de
+                // "cargando" y el modelo aparece cuando la carga asincrona termina.
                 TryReplaceWithGltfModelAsync(holder, gltfSource, model);
+                state = ArModelState.Loading;
                 return holder;
             }
 
             WarnAboutUnsupportedRuntimeFormat(model, localPath);
-            Destroy(holder);
-            return CreateProcedural3DCell(model);
+            state = ArModelState.Unavailable;
+            return holder;
         }
 
         private void WarnAboutUnsupportedRuntimeFormat(BiologicalModel model, string localPath)
@@ -2474,30 +2481,31 @@ namespace Microverse.UI
             bool loaded = await TryLoadGltfWithInstalledImporter(source, holder.transform);
             if (holder == null)
             {
+                // El usuario salio del visor mientras cargaba; no hay nada que actualizar.
                 return;
             }
 
             if (!loaded)
             {
-                Debug.LogWarning("[AR Model] Could not load runtime glTF model for " + model.Name.Get(language) + ". Keeping procedural fallback.");
-                LogModelRendererDiagnostics(holder, "procedural fallback");
+                Debug.LogWarning("[AR Model] Could not load runtime glTF model for " + model.Name.Get(language) + ". Source: " + source);
+                ShowArLoadFailed();
                 return;
             }
 
-            // glTFast puede reportar exito y aun asi no dejar nada dibujable (escena vacia, nodos sin
-            // mesh). Si se borra el fallback en ese caso el visor queda completamente vacio, que es
-            // peor que mostrar la figura procedural.
-            if (!HasRenderableContentBesidesFallback(holder))
+            // glTFast puede reportar exito y aun asi no dejar nada dibujable (escena vacia, nodos
+            // sin mesh); se trata como fallo para no dejar el visor vacio y sin mensaje.
+            if (holder.GetComponentsInChildren<Renderer>(true).Length == 0)
             {
                 Debug.LogWarning("[AR Model] glTF loaded but produced no renderers for "
-                    + model.Name.Get(language) + ". Keeping procedural fallback. Source: " + source);
+                    + model.Name.Get(language) + ". Source: " + source);
+                ShowArLoadFailed();
                 return;
             }
 
-            ClearProceduralFallback(holder.transform);
             ReplaceGltfMaterialsWithStandard(holder);
             NormalizeHolderContents(holder);
             LogModelRendererDiagnostics(holder, "runtime glTF");
+            HideArLoadingIndicator();
             Debug.Log("[AR Model] Loaded runtime glTF model: " + source);
         }
 
@@ -2580,25 +2588,6 @@ namespace Microverse.UI
             Debug.Log("[AR Model] Replaced " + converted + " glTF materials with Standard.");
         }
 
-        private bool HasRenderableContentBesidesFallback(GameObject holder)
-        {
-            for (int i = 0; i < holder.transform.childCount; i++)
-            {
-                Transform child = holder.transform.GetChild(i);
-                if (child.name == ProceduralFallbackName)
-                {
-                    continue;
-                }
-
-                if (child.GetComponentsInChildren<Renderer>(true).Length > 0)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
         private async Task<bool> TryLoadGltfWithInstalledImporter(string source, Transform parent)
         {
             GltfImport importer = new GltfImport();
@@ -2650,43 +2639,5 @@ namespace Microverse.UI
             }
         }
 
-        private void ClearProceduralFallback(Transform parent)
-        {
-            for (int i = parent.childCount - 1; i >= 0; i--)
-            {
-                Transform child = parent.GetChild(i);
-                if (child.name == ProceduralFallbackName)
-                {
-                    child.gameObject.SetActive(false);
-                    Destroy(child.gameObject);
-                }
-            }
-        }
-
-        private Material CreateTransparentMaterial(Color baseColor)
-        {
-            Material mat = new Material(Shader.Find("Standard"));
-            mat.SetFloat("_Mode", 3f);
-            mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
-            mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-            mat.SetInt("_ZWrite", 0);
-            mat.DisableKeyword("_ALPHATEST_ON");
-            mat.EnableKeyword("_ALPHABLEND_ON");
-            mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
-            mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
-            mat.color = baseColor;
-            mat.SetFloat("_Glossiness", 0.75f);
-            mat.SetFloat("_Metallic", 0.1f);
-            return mat;
-        }
-
-        private Material CreateSolidMaterial(Color baseColor)
-        {
-            Material mat = new Material(Shader.Find("Standard"));
-            mat.color = baseColor;
-            mat.SetFloat("_Glossiness", 0.6f);
-            mat.SetFloat("_Metallic", 0.1f);
-            return mat;
-        }
     }
 }
