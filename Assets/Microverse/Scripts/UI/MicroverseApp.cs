@@ -17,8 +17,8 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
 using System.Threading.Tasks;
+using GLTFast;
 using Microverse.Data;
 using Microverse.Services;
 using TMPro;
@@ -31,6 +31,7 @@ namespace Microverse.UI
     {
         private const MicroverseLanguage SourceLanguage = MicroverseLanguage.English;
         private const string TranslationModelsPreparedKey = "microverse.translation_models_prepared.v1";
+        private const string ProceduralFallbackName = "LoadingFallbackModel";
 
         private IModelCatalogService catalogService;
         private ITranslationService translationService;
@@ -2153,14 +2154,36 @@ namespace Microverse.UI
             if (!string.IsNullOrWhiteSpace(gltfSource))
             {
                 GameObject fallback = CreateProcedural3DCell(model);
-                fallback.name = "LoadingFallbackModel";
+                fallback.name = ProceduralFallbackName;
                 fallback.transform.SetParent(holder.transform, false);
                 TryReplaceWithGltfModelAsync(holder, gltfSource, model);
                 return holder;
             }
 
+            WarnAboutUnsupportedRuntimeFormat(model, localPath);
             Destroy(holder);
             return CreateProcedural3DCell(model);
+        }
+
+        private void WarnAboutUnsupportedRuntimeFormat(BiologicalModel model, string localPath)
+        {
+            string reference = !string.IsNullOrWhiteSpace(localPath)
+                ? localPath
+                : (model != null ? model.ModelFileUrl : string.Empty);
+
+            if (string.IsNullOrWhiteSpace(reference))
+            {
+                return;
+            }
+
+            string extension = Path.GetExtension(reference.Split('?')[0]).ToLowerInvariant();
+            if (string.IsNullOrWhiteSpace(extension))
+            {
+                return;
+            }
+
+            Debug.LogWarning("[AR Model] '" + extension + "' cannot be loaded at runtime; Unity only imports that format in the Editor. "
+                + "Upload the model as .glb instead. Source: " + reference);
         }
 
         private bool TryLoadBundledModelInto(GameObject holder, BiologicalModel model, string localPath)
@@ -2315,21 +2338,17 @@ namespace Microverse.UI
 
         private void NormalizeHolderContents(GameObject holder)
         {
-            Renderer[] renderers = holder.GetComponentsInChildren<Renderer>();
-            if (renderers.Length == 0)
+            Bounds bounds;
+            if (!TryGetHolderLocalBounds(holder, out bounds))
             {
+                Debug.LogWarning("[AR Model] Nothing to normalize: the model has no active renderers.");
                 return;
             }
 
-            Bounds bounds = renderers[0].bounds;
-            for (int i = 1; i < renderers.Length; i++)
-            {
-                bounds.Encapsulate(renderers[i].bounds);
-            }
-
             float maxDimension = Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z));
-            if (maxDimension <= 0.001f)
+            if (maxDimension <= 0.0001f)
             {
+                Debug.LogWarning("[AR Model] Model bounds are degenerate: " + bounds.size.ToString("F5"));
                 return;
             }
 
@@ -2340,6 +2359,78 @@ namespace Microverse.UI
                 Transform child = holder.transform.GetChild(i);
                 child.localScale *= scaleFactor;
                 child.localPosition = child.localPosition * scaleFactor + offset;
+            }
+
+            Debug.Log("[AR Model] Normalized: local size " + bounds.size.ToString("F4")
+                + ", scale factor " + scaleFactor.ToString("F4"));
+        }
+
+        // Renderer.bounds es un AABB en espacio MUNDO. Usarlo tal cual solo es correcto mientras el
+        // holder sigue en el origen sin rotar, que es el caso de los modelos empaquetados. La carga
+        // glTF es asincrona y termina cuando EnterARMode ya movio y roto el holder frente a la
+        // camara, asi que ahi el centro mundial se colaba como offset local y mandaba el modelo
+        // fuera de cuadro. Estos bounds se calculan siempre en el espacio local del holder.
+        private bool TryGetHolderLocalBounds(GameObject holder, out Bounds bounds)
+        {
+            bounds = new Bounds();
+            Renderer[] renderers = holder.GetComponentsInChildren<Renderer>();
+            Matrix4x4 worldToHolder = holder.transform.worldToLocalMatrix;
+            bool initialized = false;
+
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Matrix4x4 rendererToHolder = worldToHolder * renderers[i].transform.localToWorldMatrix;
+                Bounds localBounds = renderers[i].localBounds;
+                Vector3 center = localBounds.center;
+                Vector3 extents = localBounds.extents;
+
+                for (int corner = 0; corner < 8; corner++)
+                {
+                    Vector3 point = center + new Vector3(
+                        (corner & 1) == 0 ? -extents.x : extents.x,
+                        (corner & 2) == 0 ? -extents.y : extents.y,
+                        (corner & 4) == 0 ? -extents.z : extents.z);
+
+                    Vector3 inHolderSpace = rendererToHolder.MultiplyPoint3x4(point);
+                    if (initialized)
+                    {
+                        bounds.Encapsulate(inHolderSpace);
+                    }
+                    else
+                    {
+                        bounds = new Bounds(inHolderSpace, Vector3.zero);
+                        initialized = true;
+                    }
+                }
+            }
+
+            return initialized;
+        }
+
+        private void LogModelRendererDiagnostics(GameObject holder, string source)
+        {
+            Renderer[] renderers = holder.GetComponentsInChildren<Renderer>(true);
+            int materialsWithoutShader = 0;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Material[] materials = renderers[i].sharedMaterials;
+                for (int j = 0; j < materials.Length; j++)
+                {
+                    if (materials[j] == null || materials[j].shader == null)
+                    {
+                        materialsWithoutShader++;
+                    }
+                }
+            }
+
+            Debug.Log("[AR Model] " + source + " -> renderers: " + renderers.Length
+                + ", materials without shader: " + materialsWithoutShader);
+
+            if (materialsWithoutShader > 0)
+            {
+                Debug.LogError("[AR Model] The model loaded but some materials have no shader. "
+                    + "Add glTF/PbrMetallicRoughness, glTF/PbrSpecularGlossiness and glTF/Unlit to "
+                    + "Project Settings > Graphics > Always Included Shaders.");
             }
         }
 
@@ -2381,49 +2472,169 @@ namespace Microverse.UI
         private async void TryReplaceWithGltfModelAsync(GameObject holder, string source, BiologicalModel model)
         {
             bool loaded = await TryLoadGltfWithInstalledImporter(source, holder.transform);
-            if (!loaded || holder == null)
+            if (holder == null)
+            {
+                return;
+            }
+
+            if (!loaded)
             {
                 Debug.LogWarning("[AR Model] Could not load runtime glTF model for " + model.Name.Get(language) + ". Keeping procedural fallback.");
+                LogModelRendererDiagnostics(holder, "procedural fallback");
+                return;
+            }
+
+            // glTFast puede reportar exito y aun asi no dejar nada dibujable (escena vacia, nodos sin
+            // mesh). Si se borra el fallback en ese caso el visor queda completamente vacio, que es
+            // peor que mostrar la figura procedural.
+            if (!HasRenderableContentBesidesFallback(holder))
+            {
+                Debug.LogWarning("[AR Model] glTF loaded but produced no renderers for "
+                    + model.Name.Get(language) + ". Keeping procedural fallback. Source: " + source);
                 return;
             }
 
             ClearProceduralFallback(holder.transform);
+            ReplaceGltfMaterialsWithStandard(holder);
             NormalizeHolderContents(holder);
+            LogModelRendererDiagnostics(holder, "runtime glTF");
             Debug.Log("[AR Model] Loaded runtime glTF model: " + source);
+        }
+
+        // Copia los materiales glTF a Standard, el shader que ya usan los FBX empaquetados y la
+        // figura procedural. Los materiales originales pertenecen al GltfImport (mueren con su
+        // Dispose); con la copia el modelo queda 100% autonomo y no depende de que las variantes
+        // de los shaders glTF/* esten en el build. Se traducen color base, textura base, metallic,
+        // roughness y emissive; rotacion/UV secundarios de texturas no se traducen.
+        private void ReplaceGltfMaterialsWithStandard(GameObject holder)
+        {
+            Shader standard = Shader.Find("Standard");
+            if (standard == null)
+            {
+                Debug.LogWarning("[AR Model] Standard shader unavailable; keeping glTF materials.");
+                return;
+            }
+
+            Renderer[] renderers = holder.GetComponentsInChildren<Renderer>(true);
+            int converted = 0;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Material[] materials = renderers[i].sharedMaterials;
+                bool changed = false;
+                for (int j = 0; j < materials.Length; j++)
+                {
+                    Material sourceMaterial = materials[j];
+                    if (sourceMaterial == null || sourceMaterial.shader == null
+                        || !sourceMaterial.shader.name.StartsWith("glTF", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    Material replacement = new Material(standard);
+                    replacement.name = sourceMaterial.name + " (Standard)";
+
+                    if (sourceMaterial.HasProperty("baseColorFactor"))
+                    {
+                        replacement.color = sourceMaterial.GetColor("baseColorFactor");
+                    }
+
+                    if (sourceMaterial.HasProperty("baseColorTexture"))
+                    {
+                        Texture baseTexture = sourceMaterial.GetTexture("baseColorTexture");
+                        if (baseTexture != null)
+                        {
+                            replacement.mainTexture = baseTexture;
+                        }
+                    }
+
+                    float metallic = sourceMaterial.HasProperty("metallicFactor")
+                        ? sourceMaterial.GetFloat("metallicFactor")
+                        : 0f;
+                    float roughness = sourceMaterial.HasProperty("roughnessFactor")
+                        ? sourceMaterial.GetFloat("roughnessFactor")
+                        : 1f;
+                    replacement.SetFloat("_Metallic", Mathf.Clamp01(metallic));
+                    replacement.SetFloat("_Glossiness", Mathf.Clamp01(1f - roughness));
+
+                    if (sourceMaterial.HasProperty("emissiveFactor"))
+                    {
+                        Color emissive = sourceMaterial.GetColor("emissiveFactor");
+                        if (emissive.maxColorComponent > 0.001f)
+                        {
+                            replacement.EnableKeyword("_EMISSION");
+                            replacement.SetColor("_EmissionColor", emissive);
+                        }
+                    }
+
+                    materials[j] = replacement;
+                    changed = true;
+                    converted++;
+                }
+
+                if (changed)
+                {
+                    renderers[i].sharedMaterials = materials;
+                }
+            }
+
+            Debug.Log("[AR Model] Replaced " + converted + " glTF materials with Standard.");
+        }
+
+        private bool HasRenderableContentBesidesFallback(GameObject holder)
+        {
+            for (int i = 0; i < holder.transform.childCount; i++)
+            {
+                Transform child = holder.transform.GetChild(i);
+                if (child.name == ProceduralFallbackName)
+                {
+                    continue;
+                }
+
+                if (child.GetComponentsInChildren<Renderer>(true).Length > 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private async Task<bool> TryLoadGltfWithInstalledImporter(string source, Transform parent)
         {
-            Type importerType = FindTypeInLoadedAssemblies("GLTFast.GltfImport");
-            if (importerType == null)
-            {
-                Debug.LogWarning("[AR Model] glTFast is not available yet. Unity Package Manager must resolve com.unity.cloud.gltfast.");
-                return false;
-            }
+            GltfImport importer = new GltfImport();
 
-            object importer = Activator.CreateInstance(importerType);
+            // GltfImport es dueno de las mallas y materiales que genera: su Dispose() los destruye
+            // con Object.Destroy(). NO se puede liberar al terminar la carga (el modelo quedaria
+            // instanciado pero sin mallas al frame siguiente); la propiedad se transfiere al
+            // GameObject del modelo y GltfImportLifetime lo libera cuando este se destruye.
+            bool ownershipTransferred = false;
             try
             {
-                MethodInfo loadMethod = FindMethodStartingWith(importerType, "Load", typeof(string));
-                MethodInfo instantiateMethod = FindMethodStartingWith(importerType, "InstantiateMainSceneAsync", typeof(Transform));
-                if (loadMethod == null || instantiateMethod == null)
+                bool loaded = File.Exists(source)
+                    ? await importer.LoadFile(source)
+                    : await importer.Load(source);
+
+                if (!loaded)
                 {
+                    Debug.LogWarning("[AR Model] glTFast could not parse the file: " + source);
                     return false;
                 }
 
-                object loadTask = loadMethod.Invoke(importer, BuildInvokeArguments(loadMethod, UrlForGltfImporter(source)));
-                await (Task)loadTask;
-                if (!TaskResult(loadTask))
+                if (parent == null)
                 {
                     return false;
                 }
 
                 int existingChildCount = parent.childCount;
-                object instantiateTask = instantiateMethod.Invoke(importer, BuildInvokeArguments(instantiateMethod, parent));
-                await (Task)instantiateTask;
+                bool instantiated = await importer.InstantiateMainSceneAsync(parent);
+                bool success = instantiated && parent != null && parent.childCount > existingChildCount;
+                if (success)
+                {
+                    parent.gameObject.AddComponent<GltfImportLifetime>().Attach(importer);
+                    ownershipTransferred = true;
+                }
 
-                bool instantiated = TaskResult(instantiateTask);
-                return instantiated && parent.childCount > existingChildCount;
+                return success;
             }
             catch (Exception ex)
             {
@@ -2432,102 +2643,11 @@ namespace Microverse.UI
             }
             finally
             {
-                IDisposable disposable = importer as IDisposable;
-                if (disposable != null)
+                if (!ownershipTransferred)
                 {
-                    disposable.Dispose();
+                    importer.Dispose();
                 }
             }
-        }
-
-        private MethodInfo FindMethodStartingWith(Type type, string name, Type firstParameterType)
-        {
-            MethodInfo[] methods = type.GetMethods(BindingFlags.Instance | BindingFlags.Public);
-            for (int i = 0; i < methods.Length; i++)
-            {
-                MethodInfo method = methods[i];
-                if (method.Name != name)
-                {
-                    continue;
-                }
-
-                ParameterInfo[] parameters = method.GetParameters();
-                if (parameters.Length > 0 && parameters[0].ParameterType == firstParameterType && typeof(Task).IsAssignableFrom(method.ReturnType))
-                {
-                    return method;
-                }
-            }
-
-            return null;
-        }
-
-        private object[] BuildInvokeArguments(MethodInfo method, object firstArgument)
-        {
-            ParameterInfo[] parameters = method.GetParameters();
-            object[] args = new object[parameters.Length];
-            if (args.Length == 0)
-            {
-                return args;
-            }
-
-            args[0] = firstArgument;
-            for (int i = 1; i < args.Length; i++)
-            {
-                if (parameters[i].HasDefaultValue)
-                {
-                    args[i] = parameters[i].DefaultValue;
-                    if (args[i] == null || args[i] == DBNull.Value || args[i] == Type.Missing)
-                    {
-                        args[i] = parameters[i].ParameterType.IsValueType ? Activator.CreateInstance(parameters[i].ParameterType) : null;
-                    }
-                }
-                else if (parameters[i].ParameterType.IsValueType)
-                {
-                    args[i] = Activator.CreateInstance(parameters[i].ParameterType);
-                }
-                else
-                {
-                    args[i] = null;
-                }
-            }
-
-            return args;
-        }
-
-        private Type FindTypeInLoadedAssemblies(string fullName)
-        {
-            Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
-            for (int i = 0; i < assemblies.Length; i++)
-            {
-                Type type = assemblies[i].GetType(fullName);
-                if (type != null)
-                {
-                    return type;
-                }
-            }
-
-            return null;
-        }
-
-        private bool TaskResult(object task)
-        {
-            PropertyInfo result = task.GetType().GetProperty("Result");
-            if (result == null || result.PropertyType != typeof(bool))
-            {
-                return true;
-            }
-
-            return (bool)result.GetValue(task);
-        }
-
-        private string UrlForGltfImporter(string source)
-        {
-            if (!string.IsNullOrWhiteSpace(source) && File.Exists(source))
-            {
-                return new Uri(source).AbsoluteUri;
-            }
-
-            return source;
         }
 
         private void ClearProceduralFallback(Transform parent)
@@ -2535,7 +2655,7 @@ namespace Microverse.UI
             for (int i = parent.childCount - 1; i >= 0; i--)
             {
                 Transform child = parent.GetChild(i);
-                if (child.name == "LoadingFallbackModel")
+                if (child.name == ProceduralFallbackName)
                 {
                     child.gameObject.SetActive(false);
                     Destroy(child.gameObject);
