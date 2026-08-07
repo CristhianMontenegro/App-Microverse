@@ -176,7 +176,7 @@ PlayerSettings:
     iPhone: 0
     tvOS: 0
   overrideDefaultApplicationIdentifier: 1
-  AndroidBundleVersionCode: 14
+  AndroidBundleVersionCode: 16
   AndroidMinSdkVersion: 26
   AndroidTargetSdkVersion: 36
   AndroidPreferredInstallLocation: 1
@@ -272,7 +272,7 @@ PlayerSettings:
   AndroidTargetArchitectures: 3
   AndroidSplashScreenScale: 0
   androidSplashScreen: {fileID: 0}
-  AndroidKeystoreName: C:/Users/cmont/OneDrive/Desktop/keymicroverse (1)/keymicroverse/microverse-release.keystore.keystore
+  AndroidKeystoreName: /home/brax/Documentos/microverse-release.keystore.keystore
   AndroidKeyaliasName: microverse
   AndroidEnableArmv9SecurityFeatures: 0
   AndroidEnableArm64MTE: 0

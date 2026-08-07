@@ -366,6 +366,11 @@ Guia relacionada: `docs/play-store-release.md`.
 
 ## 18. Como agregar un modelo incluido
 
+Para modelos empaquetados en el build el formato del archivo fuente da igual (`.fbx`, `.glb`, `.obj`):
+Unity los importa en tiempo de compilacion y en el dispositivo solo existe la malla interna de Unity.
+Evitar dejar dos archivos con el mismo nombre base dentro de `Resources` (por ejemplo `virus.fbx` y
+`virus.glb`), porque `Resources.Load` no puede desambiguarlos.
+
 1. Copiar el archivo del modelo a `Assets/Microverse/Resources/Models`.
 2. Copiar la preview a `Assets/Microverse/Resources/ModelPreviews`.
 3. Agregar una entrada en `LocalModelCatalogService`.
@@ -381,12 +386,36 @@ resource:ModelPreviews/nombre-preview
 
 ## 19. Como agregar un modelo remoto
 
-1. Subir el archivo `.fbx` a un storage publico o firmado segun la estrategia del backend.
+> **El archivo remoto tiene que ser `.glb` (o `.gltf`), nunca `.fbx`.**
+> Unity no tiene importador de FBX en runtime: un `.fbx` descargado se guarda en disco pero
+> no se puede convertir en malla, asi que el visor cae siempre en la figura procedural.
+> `MicroverseApp.IsRuntimeGltfSource` solo acepta `.glb` y `.gltf`, que se cargan con glTFast.
+
+1. Exportar el modelo a `.glb`. Si la fuente es un FBX ya presente en el proyecto, usar
+   `Microverse > Models > Convert Selected FBX to GLB`; la salida queda en `Assets/Microverse/Models/Glb`.
+2. Subir el `.glb` a un storage publico o firmado segun la estrategia del backend.
 3. Insertar registro en `modelos_3d`.
 4. Relacionarlo con `categorias`.
 5. Verificar que `archivo_modelo_url` y `preview_url` sean accesibles desde el dispositivo.
 6. Abrir la biblioteca en la app y probar descarga.
 7. Reiniciar sin internet y validar que el modelo descargado siga disponible.
+
+### Requisitos de build para que los `.glb` se vean en Android
+
+- Los shaders `glTF/PbrMetallicRoughness`, `glTF/PbrSpecularGlossiness` y `glTF/Unlit` estan en
+  *Project Settings > Graphics > Always Included Shaders*. glTFast los resuelve en runtime con
+  `Shader.Find`; si no estan incluidos el modelo carga pero se instancia sin material y no se ve
+  en el dispositivo, aunque en el Editor funcione.
+- `MicroverseApp` referencia `GLTFast.GltfImport` directamente (no por reflexion), para que el
+  linker de IL2CPP no elimine el paquete del build de Android.
+- **Nunca llamar `GltfImport.Dispose()` apenas termina la carga.** `Dispose()` hace
+  `Object.Destroy()` de todas las mallas y materiales que el importador creo: el modelo queda
+  instanciado pero se vuelve invisible al frame siguiente (y todos los diagnosticos del mismo
+  frame salen "correctos", porque `Destroy` es diferido). El componente `GltfImportLifetime`
+  guarda el importador y lo libera recien cuando el GameObject del modelo se destruye. Este bug
+  mantuvo rota la via GLB desde el inicio del proyecto.
+- Los materiales glTF se copian a Standard tras cargar (`ReplaceGltfMaterialsWithStandard`), asi
+  el modelo no depende de las variantes de los shaders glTF/* incluidas en el build.
 
 
 ## 20. Mapa rapido de archivos
